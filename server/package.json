@@ -1,0 +1,16 @@
+{
+  "name": "ping-checker-server",
+  "version": "1.0.0",
+  "description": "Secure backend for host availability checker (XML-only API)",
+  "type": "commonjs",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.19.2",
+    "fast-xml-parser": "^5.9.3"
+  }
+}

@@ -1,0 +1,433 @@
+/* ============================================================================
+   DESIGN TOKENS
+   ----------------------------------------------------------------------------
+   Grounded in the subject: this is a network diagnostic tool built around a
+   raw wire protocol (ICMP ping, carried over hand-built XML). The palette and
+   type system borrow from terminal / oscilloscope / network-trace tools
+   rather than generic app chrome, since that's the actual world this page
+   lives in.
+
+   Palette:
+     --bg-void        #0A0E0D   near-black with a faint green cast (CRT void)
+     --bg-panel       #121917   panel surface
+     --bg-panel-raised#17201D   input / raised surface
+     --border-hair    #24322E   hairline borders
+     --text-primary   #E8F3EE   near-white, faint green tint
+     --text-muted     #6E8079   muted grey-green, secondary text
+     --signal-up      #6EE7B0   phosphor green-cyan — reachable / accent
+     --signal-down    #FF8B6B   warm amber-red — unreachable / error
+     --signal-idle    #4A5A54   neutral grey-green — idle state
+
+   Type:
+     --font-display   IBM Plex Mono — headline, status, data (the protocol's
+                      own voice: monospace, like real ping/traceroute output)
+     --font-body      Inter — supporting copy, kept readable at small sizes
+   ============================================================================ */
+
+:root {
+  --bg-void: #0a0e0d;
+  --bg-panel: #121917;
+  --bg-panel-raised: #17201d;
+  --border-hair: #24322e;
+  --text-primary: #e8f3ee;
+  --text-muted: #6e8079;
+  --signal-up: #6ee7b0;
+  --signal-down: #ff8b6b;
+  --signal-idle: #4a5a54;
+
+  --font-display: 'IBM Plex Mono', ui-monospace, monospace;
+  --font-body: 'Inter', system-ui, sans-serif;
+
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg-void);
+  color: var(--text-primary);
+  font-family: var(--font-body);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ============================================================================
+   PAGE LAYOUT
+   ============================================================================ */
+
+.page {
+  position: relative;
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 28px;
+  padding: 64px 20px 80px;
+  max-width: 640px;
+  margin: 0 auto;
+}
+
+/* A faint, slow-moving scanline across the whole page — a restrained nod to
+   CRT/terminal displays, the one ambient motion moment on the page. Disabled
+   entirely for users who prefer reduced motion. */
+.scanline {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    rgba(110, 231, 176, 0.035) 50%,
+    transparent 100%
+  );
+  background-size: 100% 8px;
+  animation: scan 9s linear infinite;
+  z-index: 0;
+}
+
+@keyframes scan {
+  from {
+    background-position: 0 0;
+  }
+  to {
+    background-position: 0 400px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scanline {
+    animation: none;
+  }
+}
+
+/* ============================================================================
+   HEADER
+   ============================================================================ */
+
+.header {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  z-index: 1;
+}
+
+.eyebrow {
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.18em;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+
+.title {
+  font-family: var(--font-display);
+  font-size: 42px;
+  font-weight: 700;
+  margin: 0;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+}
+
+.title__accent {
+  color: var(--signal-up);
+}
+
+.subtitle {
+  font-family: var(--font-body);
+  font-size: 15px;
+  color: var(--text-muted);
+  max-width: 46ch;
+  margin: 0 auto;
+  line-height: 1.5;
+}
+
+/* ============================================================================
+   FORM PANEL
+   ============================================================================ */
+
+.panel {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-hair);
+  border-radius: 10px;
+  padding: 22px;
+  z-index: 1;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.field__label {
+  font-family: var(--font-display);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.field__input {
+  font-family: var(--font-display);
+  font-size: 16px;
+  color: var(--text-primary);
+  background: var(--bg-panel-raised);
+  border: 1px solid var(--border-hair);
+  border-radius: 6px;
+  padding: 12px 14px;
+  outline: none;
+  transition: border-color 120ms ease;
+}
+
+.field__input::placeholder {
+  color: var(--text-muted);
+  opacity: 0.7;
+}
+
+.field__input:focus-visible {
+  border-color: var(--signal-up);
+  box-shadow: 0 0 0 3px rgba(110, 231, 176, 0.18);
+}
+
+.field__input:disabled {
+  opacity: 0.6;
+}
+
+.check-button {
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--bg-void);
+  background: var(--signal-up);
+  border: none;
+  border-radius: 6px;
+  padding: 13px 18px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  transition: filter 120ms ease, transform 80ms ease;
+}
+
+.check-button:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.check-button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.check-button:focus-visible {
+  outline: 3px solid rgba(110, 231, 176, 0.5);
+  outline-offset: 2px;
+}
+
+.check-button:disabled {
+  cursor: not-allowed;
+  filter: grayscale(0.3) brightness(0.85);
+}
+
+.pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--bg-void);
+  animation: pulse 900ms ease-in-out infinite;
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulse {
+    animation: none;
+  }
+}
+
+/* ============================================================================
+   STATUS LINE (loading / success / error)
+   ============================================================================ */
+
+.status {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-display);
+  font-size: 14px;
+  padding: 4px 2px;
+  z-index: 1;
+  color: var(--text-muted);
+}
+
+.status__dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--signal-idle);
+  flex-shrink: 0;
+}
+
+.status--loading .status__dot {
+  background: var(--text-muted);
+  animation: blink 900ms ease-in-out infinite;
+}
+
+@keyframes blink {
+  0%,
+  100% {
+    opacity: 0.3;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .status--loading .status__dot {
+    animation: none;
+    opacity: 0.7;
+  }
+}
+
+.status--up .status__dot {
+  background: var(--signal-up);
+  box-shadow: 0 0 8px rgba(110, 231, 176, 0.6);
+}
+
+.status--up .status__text {
+  color: var(--signal-up);
+}
+
+.status--down .status__dot,
+.status--error .status__dot {
+  background: var(--signal-down);
+  box-shadow: 0 0 8px rgba(255, 139, 107, 0.5);
+}
+
+.status--down .status__text,
+.status--error .status__text {
+  color: var(--signal-down);
+}
+
+/* ============================================================================
+   WIRE TRACE (raw XML request/response — the page's signature element)
+   ============================================================================ */
+
+.wire {
+  width: 100%;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.wire__heading {
+  font-family: var(--font-display);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin: 0;
+  font-weight: 500;
+}
+
+.xml-log {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.xml-frame {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-hair);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.xml-frame__label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-display);
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: var(--text-muted);
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--border-hair);
+}
+
+.xml-frame__arrow {
+  font-size: 13px;
+}
+
+.xml-frame__arrow--out {
+  color: var(--signal-up);
+}
+
+.xml-frame__arrow--in {
+  color: var(--text-muted);
+}
+
+.xml-frame__body {
+  margin: 0;
+  padding: 14px;
+  font-family: var(--font-display);
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+  min-height: 20px;
+}
+
+.xml-frame__placeholder {
+  color: var(--text-muted);
+  font-style: normal;
+  opacity: 0.6;
+}
+
+/* ============================================================================
+   RESPONSIVE
+   ============================================================================ */
+
+@media (max-width: 480px) {
+  .page {
+    padding: 40px 16px 56px;
+    gap: 22px;
+  }
+
+  .title {
+    font-size: 34px;
+  }
+
+  .panel {
+    padding: 16px;
+  }
+}

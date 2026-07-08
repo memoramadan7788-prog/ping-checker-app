@@ -1,0 +1,605 @@
+{
+  "info": {
+    "name": "Secure Host Ping Checker — Test Suite",
+    "description": "Test cases for the /api/ping endpoint: Normal Requests, Invalid Hostnames, Invalid IP Addresses, Command Injection Attempts, XXE Attacks, Malformed XML, Large Payloads, and Error Handling. Each request includes a description explaining why it should pass or fail, and test-script assertions for the expected status/body.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:3001" }
+  ],
+  "item": [
+    {
+      "name": "1. Normal Requests",
+      "item": [
+        {
+          "name": "N1 - Reachable host (127.0.0.1)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "<PingRequest><host>127.0.0.1</host></PingRequest>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: 200 OK, <reachable>true</reachable>. This is a well-formed loopback address that passes hostValidator.js's IPv4 pattern and should be pinged successfully by pingService.js."
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+            "pm.test('Reports reachable=true', () => pm.expect(pm.response.text()).to.include('<reachable>true</reachable>'));"
+          ] } }]
+        },
+        {
+          "name": "N2 - Unreachable host",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "<PingRequest><host>10.255.255.1</host></PingRequest>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: 200 OK, <reachable>false</reachable>. A valid but non-routable/unresponsive address — this is a successful check with a negative result, not an error."
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+            "pm.test('Reports reachable=false', () => pm.expect(pm.response.text()).to.include('<reachable>false</reachable>'));"
+          ] } }]
+        },
+        {
+          "name": "N3 - Valid hostname",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "<PingRequest><host>example.com</host></PingRequest>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: 200 OK. Result of <reachable> depends on real network/ICMP conditions, but the request itself must pass validation and be processed (not rejected as invalid)."
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('Status is 200 (request accepted)', () => pm.response.to.have.status(200));"
+          ] } }]
+        },
+        {
+          "name": "N4 - Valid IPv6 literal",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "<PingRequest><host>::1</host></PingRequest>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: 200 OK. ::1 matches IPV6_REGEX in hostValidator.js and should pass validation, regardless of whether the underlying ping invocation supports IPv6 on the host OS."
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('Status is 200 (passes validation)', () => pm.response.to.have.status(200));"
+          ] } }]
+        }
+      ]
+    },
+    {
+      "name": "2. Invalid Hostnames",
+      "item": [
+        {
+          "name": "H1 - Empty host",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "<PingRequest><host></host></PingRequest>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: 400, 'Invalid host format'. isValidHost() requires a non-empty string, so an empty value fails immediately."
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+            "pm.test('Generic message', () => pm.expect(pm.response.text()).to.include('Invalid host format'));"
+          ] } }]
+        },
+        {
+          "name": "H2 - Contains whitespace",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "<PingRequest><host>my host.com</host></PingRequest>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: 400. hostValidator.js explicitly rejects any value containing whitespace (/\\s/.test(host)) before even running the regex checks."
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+          ] } }]
+        },
+        {
+          "name": "H3 - Invalid characters",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "<PingRequest><host>host_name!.com</host></PingRequest>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: 400. Underscore and '!' are not part of the allow-listed hostname character set (alphanumeric + hyphen only), so HOSTNAME_REGEX rejects this value."
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+          ] } }]
+        },
+        {
+          "name": "H4 - Label exceeds 63 characters",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "<PingRequest><host>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com</host></PingRequest>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: 400. HOSTNAME_REGEX enforces a 63-character maximum per label, matching the RFC 1123 hostname grammar."
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+          ] } }]
+        },
+        {
+          "name": "H5 - Leading hyphen",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "<PingRequest><host>-example.com</host></PingRequest>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: 400. hostValidator.js explicitly rejects a leading hyphen as a flag-injection precaution, independent of shell-injection concerns."
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+          ] } }]
+        },
+        {
+          "name": "H6 - Missing host element",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "<PingRequest></PingRequest>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: 400. With no <host> element, validateHost.js extracts 'undefined', which fails isValidHost()'s type check."
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+          ] } }]
+        }
+      ]
+    },
+    {
+      "name": "3. Invalid IP Addresses",
+      "item": [
+        {
+          "name": "I1 - Octet out of range",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "<PingRequest><host>999.999.999.999</host></PingRequest>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: 400. IPV4_REGEX only matches octets in the 0-255 range, so 999 in any position fails the pattern (and it also doesn't match the hostname pattern, since it's numeric-only labels are otherwise hostname-legal, but the full value isn't a valid hostname shape either — the deciding rejection here is the IPv4 pattern)."
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+          ] } }]
+        },
+        {
+          "name": "I2 - Too few octets",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "<PingRequest><host>192.168.1</host></PingRequest>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: 400. IPV4_REGEX requires exactly four dot-separated octets; three octets does not match."
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+          ] } }]
+        },
+        {
+          "name": "I3 - Too many octets",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "<PingRequest><host>192.168.1.1.1</host></PingRequest>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: 400. Five octets does not match the fixed four-octet IPV4_REGEX pattern."
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+          ] } }]
+        },
+        {
+          "name": "I4 - Malformed IPv6 (oversized hex group)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "<PingRequest><host>12345::1</host></PingRequest>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: 400. IPV6_REGEX requires each group to be 1-4 hex digits; '12345' (5 digits) does not match."
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+          ] } }]
+        },
+        {
+          "name": "I5 - IP with injected command",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "<PingRequest><host>192.168.1.1; ls</host></PingRequest>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: 400. Fails both the IPv4 pattern (extra trailing content) and would also be blocked at the execution layer by execFile's argument-array behavior even if validation were bypassed — see Command Injection section."
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+          ] } }]
+        }
+      ]
+    },
+    {
+      "name": "4. Command Injection Attempts",
+      "item": [
+        {
+          "name": "C1 - Semicolon chaining",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "<PingRequest><host>127.0.0.1; touch /tmp/pwned</host></PingRequest>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: 400, 'Invalid host format'. Layer 1 (hostValidator.js) rejects this before it reaches pingService.js. Layer 2 (execFile, no shell) would also prevent the ';' from being interpreted as a command separator even if Layer 1 were bypassed."
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+            "pm.test('Rejected as invalid host', () => pm.expect(pm.response.text()).to.include('Invalid host format'));"
+          ] } }]
+        },
+        {
+          "name": "C2 - Backtick command substitution",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "<PingRequest><host>`touch /tmp/pwned2`</host></PingRequest>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: 400. Backticks are not in the hostname/IP allow-list; execFile also never spawns a shell to interpret them."
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+          ] } }]
+        },
+        {
+          "name": "C3 - $() command substitution",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "<PingRequest><host>$(whoami)</host></PingRequest>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: 400. '$', '(' and ')' are not allow-listed characters."
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+          ] } }]
+        },
+        {
+          "name": "C4 - Pipe operator",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "<PingRequest><host>127.0.0.1 | cat /etc/passwd</host></PingRequest>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: 400. Also contains a space, independently rejected by the whitespace check."
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+          ] } }]
+        },
+        {
+          "name": "C5 - Logical AND (&&)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "<PingRequest><host>127.0.0.1 && whoami</host></PingRequest>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: 400. Not a valid hostname/IP shape; would also be inert under execFile even if it reached that layer."
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+          ] } }]
+        },
+        {
+          "name": "C6 - Logical OR (||)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "<PingRequest><host>127.0.0.1 || whoami</host></PingRequest>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: 400. Same rationale as C5."
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+          ] } }]
+        },
+        {
+          "name": "C7 - Flag injection (leading dash)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "<PingRequest><host>-c 999999</host></PingRequest>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: 400. This is not a shell-injection concern (execFile prevents that regardless) but a flag-injection concern: a leading '-' could be read as a ping option even as a literal argument. Rejected explicitly by hostValidator.js's startsWith('-') check."
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+          ] } }]
+        }
+      ]
+    },
+    {
+      "name": "5. XXE Attacks",
+      "item": [
+        {
+          "name": "X1 - Classic XXE (local file read attempt)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "<?xml version=\"1.0\"?>\n<!DOCTYPE PingRequest [\n  <!ENTITY xxe SYSTEM \"file:///etc/passwd\">\n]>\n<PingRequest><host>&xxe;</host></PingRequest>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: 400, 'DOCTYPE declarations are not permitted'. xmlBodyParser.js rejects any body containing a DOCTYPE declaration before parsing. Even if this pre-check were bypassed, fast-xml-parser's DOCTYPE reader unconditionally rejects SYSTEM/external entity declarations at parse time."
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+            "pm.test('DOCTYPE rejection message', () => pm.expect(pm.response.text()).to.include('DOCTYPE declarations are not permitted'));",
+            "pm.test('No file content leaked', () => pm.expect(pm.response.text()).to.not.include('root:'));"
+          ] } }]
+        },
+        {
+          "name": "X2 - SSRF-style XXE",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "<!DOCTYPE x [ <!ENTITY xxe SYSTEM \"http://169.254.169.254/latest/meta-data/\"> ]><PingRequest><host>&xxe;</host></PingRequest>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: 400. Same DOCTYPE rejection applies regardless of whether the SYSTEM identifier targets a file:// or http:// resource."
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+          ] } }]
+        },
+        {
+          "name": "X3 - Parameter entity",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "<!DOCTYPE x [ <!ENTITY % pe \"test\"> ]><PingRequest><host>127.0.0.1</host></PingRequest>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: 400. Parameter entities (%) are also unconditionally rejected by the parser and blocked by the blanket DOCTYPE pre-check."
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+          ] } }]
+        },
+        {
+          "name": "X4 - Billion laughs (entity expansion DoS)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "<!DOCTYPE lolz [\n <!ENTITY lol \"lol\">\n <!ENTITY lol2 \"&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;\">\n]>\n<PingRequest><host>&lol2;</host></PingRequest>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: 400, returned quickly (no expansion attempted). Blocked by the DOCTYPE pre-check before any entity substitution logic runs; the parser also has built-in expansion limits as a second layer."
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+            "pm.test('Responds quickly', () => pm.expect(pm.response.responseTime).to.be.below(1000));"
+          ] } }]
+        },
+        {
+          "name": "X5 - Obfuscated DOCTYPE (whitespace)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "<!   DOCTYPE x><PingRequest><host>127.0.0.1</host></PingRequest>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: 400. DOCTYPE_PATTERN (/<!\\s*DOCTYPE/i) tolerates whitespace between '<!' and 'DOCTYPE', so this obfuscation attempt is still caught."
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+          ] } }]
+        },
+        {
+          "name": "X6 - DOCTYPE with only a harmless internal entity",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "<!DOCTYPE x [ <!ENTITY foo \"bar\"> ]><PingRequest><host>&foo;</host></PingRequest>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: 400. Rejected by policy even though this specific entity poses no XXE risk — the application disallows ALL DOCTYPE declarations, not just dangerous ones, since none are ever legitimately needed."
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('Status is 400 (blanket DOCTYPE policy)', () => pm.response.to.have.status(400));"
+          ] } }]
+        }
+      ]
+    },
+    {
+      "name": "6. Malformed XML",
+      "item": [
+        {
+          "name": "M1 - Unclosed tag",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "<PingRequest><host>127.0.0.1</host>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: no crash. Depending on parser leniency this may resolve as 200 or produce a 400/500 ErrorResponse — but response Content-Type must remain application/xml and must never contain a stack trace, since xmlBodyParser.js wraps parsing in try/catch and forwards failures to errorHandler.js."
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('Response is XML content-type', () => pm.expect(pm.response.headers.get('Content-Type')).to.include('application/xml'));",
+            "pm.test('No stack trace leaked', () => pm.expect(pm.response.text()).to.not.include('node_modules'));"
+          ] } }]
+        },
+        {
+          "name": "M2 - Mismatched tags",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "<PingRequest><host>127.0.0.1</hos></PingRequest>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: no crash, no leaked internals, regardless of the exact status code returned."
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('No stack trace leaked', () => pm.expect(pm.response.text()).to.not.include('.js:'));"
+          ] } }]
+        },
+        {
+          "name": "M3 - Empty body",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: 400, 'Invalid host format'. xmlBodyParser.js treats an empty body as parsedXml=null, and validateHost.js then fails on the missing host."
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+          ] } }]
+        },
+        {
+          "name": "M4 - Non-XML text body",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "not xml at all" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: handled gracefully via the parser's try/catch; no crash, no leaked parser exception text in the response body."
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('No stack trace leaked', () => pm.expect(pm.response.text()).to.not.include('at '));"
+          ] } }]
+        },
+        {
+          "name": "M5 - Wrong Content-Type header",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "text/plain" }],
+            "body": { "mode": "raw", "raw": "<PingRequest><host>127.0.0.1</host></PingRequest>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: 400. express.text({ type: 'application/xml' }) only populates req.body for requests declaring themselves as XML, so a text/plain request is treated as having no body, and validation fails on the missing host."
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+          ] } }]
+        }
+      ]
+    },
+    {
+      "name": "7. Large Payloads",
+      "item": [
+        {
+          "name": "L1 - Oversized host value (~20,000 chars)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "<PingRequest><host>{{longHost}}</host></PingRequest>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: request rejected on body size (413/500) before any XML parsing or validation occurs. app.js configures express.text({ limit: '10kb' }), well below this payload's size."
+          },
+          "event": [
+            { "listen": "prerequest", "script": { "exec": [
+              "pm.collectionVariables.set('longHost', 'a'.repeat(20000));"
+            ] } },
+            { "listen": "test", "script": { "exec": [
+              "pm.test('Rejected for size', () => pm.expect(pm.response.code).to.be.oneOf([413, 500]));",
+              "pm.test('Generic message only', () => pm.expect(pm.response.text()).to.include('An error occurred'));",
+              "pm.test('No stack trace leaked', () => pm.expect(pm.response.text()).to.not.include('at '));"
+            ] } }
+          ]
+        },
+        {
+          "name": "L2 - Oversized padding via XML comment",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "<PingRequest><!-- {{padding}} --><host>127.0.0.1</host></PingRequest>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: same outcome as L1 — the 10kb body-size limit is enforced before any content (including comments) is inspected."
+          },
+          "event": [
+            { "listen": "prerequest", "script": { "exec": [
+              "pm.collectionVariables.set('padding', 'x'.repeat(20000));"
+            ] } },
+            { "listen": "test", "script": { "exec": [
+              "pm.test('Rejected for size', () => pm.expect(pm.response.code).to.be.oneOf([413, 500]));"
+            ] } }
+          ]
+        },
+        {
+          "name": "L3 - Host value just over 253-char limit",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "<PingRequest><host>{{longButSmallHost}}</host></PingRequest>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: 400, 'Invalid host format'. Small enough to pass the 10kb body limit, so this is instead caught by hostValidator.js's own 253-character ceiling on the host value — demonstrating the second, independent length-check layer."
+          },
+          "event": [
+            { "listen": "prerequest", "script": { "exec": [
+              "pm.collectionVariables.set('longButSmallHost', 'a'.repeat(254));"
+            ] } },
+            { "listen": "test", "script": { "exec": [
+              "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+            ] } }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "8. Error Handling",
+      "item": [
+        {
+          "name": "E1 - Validation error is safe and specific",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "<PingRequest><host>bad host!</host></PingRequest>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: 400, body is exactly <ErrorResponse><message>Invalid host format</message></ErrorResponse>. This message is author-written (from hostValidator.js/validateHost.js), so errorHandler.js treats it as safe to echo verbatim."
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+            "pm.test('Exact expected body', () => pm.expect(pm.response.text()).to.include('<ErrorResponse><message>Invalid host format</message></ErrorResponse>'));"
+          ] } }]
+        },
+        {
+          "name": "E2 - XML security error is safe and specific",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "<!DOCTYPE x><PingRequest><host>127.0.0.1</host></PingRequest>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: 400, body is exactly <ErrorResponse><message>DOCTYPE declarations are not permitted</message></ErrorResponse>."
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+            "pm.test('Exact expected body', () => pm.expect(pm.response.text()).to.include('DOCTYPE declarations are not permitted'));"
+          ] } }]
+        },
+        {
+          "name": "E3 - Unexpected error never leaks detail",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "<PingRequest><host>{{longHost}}</host></PingRequest>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: 500 (or 413), body is exactly <ErrorResponse><message>An error occurred</message></ErrorResponse>. Confirms non-ValidationError exceptions are always collapsed to this fixed generic message, regardless of the underlying cause."
+          },
+          "event": [
+            { "listen": "prerequest", "script": { "exec": [
+              "pm.collectionVariables.set('longHost', 'a'.repeat(20000));"
+            ] } },
+            { "listen": "test", "script": { "exec": [
+              "pm.test('Generic message present', () => pm.expect(pm.response.text()).to.include('An error occurred'));",
+              "pm.test('No internals leaked', () => pm.expect(pm.response.text()).to.not.include('node_modules') && pm.expect(pm.response.text()).to.not.include('at '));"
+            ] } }
+          ]
+        },
+        {
+          "name": "E4 - Content-Type is always application/xml",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/xml" }],
+            "body": { "mode": "raw", "raw": "<PingRequest><host>127.0.0.1</host></PingRequest>" },
+            "url": "{{baseUrl}}/api/ping",
+            "description": "Expected: response Content-Type header is application/xml, on both success and error responses — confirming no default Express HTML error page is ever returned."
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('Content-Type is XML', () => pm.expect(pm.response.headers.get('Content-Type')).to.include('application/xml'));"
+          ] } }]
+        }
+      ]
+    }
+  ]
+}
